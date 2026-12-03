@@ -8,3 +8,4 @@ output/
 *.iml
 __pycache__/
 tmp/
+batch-data/

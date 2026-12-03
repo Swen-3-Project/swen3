@@ -7,3 +7,5 @@ target
 *.log
 frontend
 mobile
+batch-data
+batch-worker
