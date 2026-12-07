@@ -36,7 +36,9 @@ def document_story(base, require_summary):
         print("PASS: original PDF in RustFS, OCR and search for Sonnenblume", flush=True)
         if require_summary:
             summary = detail["summary"]
-            assert summary.strip() and sql(f"SELECT summary FROM documents WHERE id = '{document_id}'") == summary
+            # Read UTF-8 bytes through psql so Windows console encodings cannot change German characters.
+            stored = sql(f"SELECT encode(convert_to(summary, 'UTF8'), 'hex') FROM documents WHERE id = '{document_id}'")
+            assert summary.strip() and bytes.fromhex(stored).decode("utf-8") == summary, "Stored summary differs from API"
             print("PASS: Gemini summary matches PostgreSQL", flush=True)
 
         payload = {"title": "Scan besprechen", "dueDate": str(date.today() + timedelta(days=1))}
