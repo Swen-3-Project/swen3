@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<accessLog source="partnerportal">
+    <access id="42" documentRef="DOC-17" at="2026-12-07T08:30:00Z" action="VIEW"/>
+    <access id="43" documentRef="DOC-23" at="2026-12-07T09:00:00Z" action="DOWNLOAD"/>
+</accessLog>

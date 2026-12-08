@@ -7,7 +7,7 @@ A REST API and German web interface for PDF uploads, OCR, full-text search, Gemi
 Start Docker Desktop, then run:
 
 ```sh
-docker compose up --build
+docker compose up -d --build --wait
 ```
 
 - Website: http://localhost:8080/
@@ -19,7 +19,7 @@ docker compose up --build
 
 Set `UI_PORT` in `.env` to use another website port. RustFS uses configurable host ports `S3_PORT` (19000) and `S3_CONSOLE_PORT` (19001). Development credentials are listed in `.env.example`.
 
-In IntelliJ IDEA, use **Start Sprint 5**.
+In IntelliJ IDEA, use **Start Sprint 6**.
 
 ## Upload and search
 
@@ -45,6 +45,79 @@ Set `GEMINI_API_KEY` in your local `.env` and run `docker compose up -d --build`
 After OCR, REST queues the text for indexing and summarizing. The GenAI worker sends the first 50,000 characters of OCR text to Gemini, then returns a short German summary through RabbitMQ. REST stores it in PostgreSQL. Open the document and click **Aktualisieren** to see **Zusammenfassung**.
 
 With no key configured, uploads, OCR, and search work and the GenAI worker skips summary jobs. After setting the key, upload a PDF to try it. Temporary Gemini failures are retried up to three attempts. Failed jobs go to the dead-letter queue and can be traced by document ID in the logs.
+
+## Sprint 6 architecture
+
+```mermaid
+flowchart LR
+    Web["Angular / Android"] --> REST
+    REST -->|original PDF| RustFS
+    REST -->|metadata, OCR, summary, reminders| PostgreSQL
+    REST -->|jobs| RabbitMQ
+    RabbitMQ --> OCR
+    OCR -->|reads PDF| RustFS
+    RabbitMQ --> Indexer
+    Indexer --> Elasticsearch
+    REST -->|search| Elasticsearch
+    RabbitMQ --> GenAI
+    GenAI --> Gemini
+    OCR & Indexer & GenAI -->|results| RabbitMQ
+    RabbitMQ -->|results| REST
+    XML["External XML files"] --> Batch
+    Batch -->|access events| PostgreSQL
+    Batch -->|processed / invalid files| Folders["Archive / errors"]
+```
+
+### Daily access log import
+
+`batch-worker` reads `access-*.xml` from `batch-data/inbox` every day at 01:00 Europe/Berlin. The external system supplies a source name and one or more events per file. Each event needs its source-specific ID, the external document reference, an ISO 8601 timestamp with an offset, and the action `VIEW` or `DOWNLOAD`. Document references are supplied by the external system and can differ from Paperless IDs. Two complete examples are in `tests/fixtures/access-logs/`.
+
+```xml
+<accessLog source="partnerportal">
+    <access id="42" documentRef="DOC-17" at="2026-12-07T08:30:00Z" action="VIEW"/>
+</accessLog>
+```
+
+The importer validates the whole file, saves it in one PostgreSQL transaction, then moves it to `archive`. The primary key is the combination of source and event ID, so a repeat delivery counts once. Invalid files go to `errors` with the reason in the worker log. If PostgreSQL is unavailable, the file stays in the inbox for the next run. When delivering files, write to a temporary name and rename to the matching XML filename after the write finishes.
+
+Configure `BATCH_DATA_DIR` (host folder), `BATCH_INBOX`, `BATCH_ARCHIVE`, `BATCH_ERRORS` (distinct folders inside the container), `BATCH_PATTERN`, `BATCH_CRON` (seconds first) and `BATCH_ZONE` in `.env`. Defaults are in `.env.example`. The REST service applies Flyway migration V8 before Compose starts the worker.
+
+**Manual review in PowerShell.** For a short demo, set `BATCH_CRON="*/5 * * * * *"` in `.env`, then run these commands from the project root:
+
+```powershell
+docker compose up -d --wait batch-worker
+New-Item -ItemType Directory -Force batch-data/inbox | Out-Null
+Copy-Item tests/fixtures/access-logs/access-*.xml batch-data/inbox
+docker compose logs --tail 15 batch-worker
+```
+
+Once both files appear in `batch-data/archive`, run the following command using the default development database settings:
+
+```sh
+docker compose exec -T db psql -U paperless -d paperless -c "SELECT document_ref, count(*) FROM access_log_entries WHERE source_system = 'partnerportal' GROUP BY document_ref ORDER BY document_ref;"
+```
+
+Expected counts are **DOC-17 = 2** and **DOC-23 = 1**. Copy the files into the inbox again to show that both counts stay the same. Restore the daily cron value from `.env.example` and rerun `docker compose up -d batch-worker` after the demo.
+
+### Sprint 6 review
+
+From a freshly unpacked `Sprint_6.zip`, start Docker Desktop and run:
+
+```sh
+docker compose up -d --build --wait
+python tests/sprint6_integration.py
+```
+
+The script starts a second batch worker with a temporary inbox and a two-second schedule. It verifies the SQL rows, repeat delivery and error handling, then removes its test data. Through the public API on port 8080 it uploads the image-only scan, checks the stored PDF byte for byte, looks up the OCR word **Sonnenblume**, and creates and completes a reminder. Its history must contain `CREATED` followed by `COMPLETED`. Use `--url` for another website port.
+
+CI runs the standard review without a Gemini key. To verify the summary criterion in issue #47, set a real `GEMINI_API_KEY` in the local `.env`, run `docker compose up -d --wait genai-worker`, then `python tests/sprint6_integration.py --require-summary`. This uploads a fresh scan and compares its nonempty summary in the API with the text stored in PostgreSQL.
+
+| Review topic | Team member | Where to show it |
+|---|---|---|
+| [XML format and storage (#48)](https://github.com/Swen-3-Project/swen3/issues/48) | if24b067 | XML fixtures, `AccessLogParser`, `AccessLogRepository`, migration V8, SQL counts |
+| [Schedule (#49)](https://github.com/Swen-3-Project/swen3/issues/49) and [archiving (#50)](https://github.com/Swen-3-Project/swen3/issues/50) | k7d | Compose, `AccessLogImport`, inbox, archive and errors |
+| [End-to-end review (#47)](https://github.com/Swen-3-Project/swen3/issues/47) | Lisa Brunda | `tests/sprint6_integration.py`, CI, reminder history and Gemini check |
+| [Final review (#51)](https://github.com/Swen-3-Project/swen3/issues/51) | All three | Fresh ZIP startup and each member's demo above |
 
 ## Android demo
 
@@ -77,6 +150,7 @@ mvn verify
 mvn -f ocr-worker/pom.xml verify
 mvn -f indexing-worker/pom.xml verify
 mvn -f genai-worker/pom.xml verify
+mvn -f batch-worker/pom.xml verify
 ```
 
 Each Java application requires more than 70% line coverage. Reports are generated under its `target/site/jacoco/` directory.
