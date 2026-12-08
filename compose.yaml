@@ -157,6 +157,27 @@ services:
       rest:
         condition: service_healthy
 
+  batch-worker:
+    build: ./batch-worker
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-paperless}
+      DB_USER: ${POSTGRES_USER:-paperless}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-paperless_dev}
+      BATCH_CRON: "${BATCH_CRON:-0 0 1 * * *}"
+      BATCH_ZONE: ${BATCH_ZONE:-Europe/Berlin}
+      BATCH_PATTERN: "${BATCH_PATTERN:-access-*.xml}"
+      BATCH_INBOX: ${BATCH_INBOX:-/data/inbox}
+      BATCH_ARCHIVE: ${BATCH_ARCHIVE:-/data/archive}
+      BATCH_ERRORS: ${BATCH_ERRORS:-/data/errors}
+      LOGGING_FILE_NAME: /app/logs/batch-worker.log
+      LOGGING_STRUCTURED_FORMAT_FILE: logstash
+    volumes:
+      - ${BATCH_DATA_DIR:-./batch-data}:/data
+      - application_logs:/app/logs
+    depends_on:
+      rest:
+        condition: service_healthy
+
   logstash:
     image: docker.elastic.co/logstash/logstash:9.5.6
     environment:
