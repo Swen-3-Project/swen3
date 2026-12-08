@@ -43,6 +43,7 @@ jobs:
           cache: maven
       - run: mvn -B -ntp -f ocr-worker/pom.xml verify
       - run: mvn -B -ntp -f genai-worker/pom.xml verify
+      - run: mvn -B -ntp -f batch-worker/pom.xml verify
   indexing:
     runs-on: ubuntu-latest
     steps:
@@ -70,6 +71,7 @@ jobs:
       - run: docker compose up -d --wait --wait-timeout 240
       - run: python3 tests/sprint3_integration.py --url "$PAPERLESS_URL"
       - run: python3 tests/sprint4_integration.py --url "$PAPERLESS_URL"
+      - run: python3 tests/sprint6_integration.py --url "$PAPERLESS_URL"
       - working-directory: frontend
         run: |
           npm ci
